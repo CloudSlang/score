@@ -24,7 +24,7 @@
     <parent>
         <groupId>io.cloudslang</groupId>
         <artifactId>orchestrator</artifactId>
-        <version>0.4.82-SNAPSHOT</version>
+        <version>0.4.84-SNAPSHOT</version>
     </parent>
 
     <artifactId>score-orchestrator-impl</artifactId>
@@ -72,8 +72,8 @@
         </dependency>
 
         <dependency>
-            <groupId>commons-collections</groupId>
-            <artifactId>commons-collections</artifactId>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-collections4</artifactId>
         </dependency>
 
         <dependency>
