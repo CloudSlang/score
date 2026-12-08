@@ -18,6 +18,7 @@ package io.cloudslang.worker.management.services;
 
 import io.cloudslang.engine.node.services.WorkerNodeService;
 import io.cloudslang.orchestrator.services.EngineVersionService;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import io.cloudslang.worker.management.WorkerConfigurationService;
 import io.cloudslang.worker.management.monitor.WorkerStateUpdateService;
 import io.cloudslang.worker.management.queue.WorkerQueueDetailsContainer;
@@ -34,6 +35,10 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.List;
 
 import static org.fest.assertions.Assertions.assertThat;
 import static org.fest.assertions.Fail.fail;
@@ -114,6 +119,44 @@ public class WorkerManagerTest {
 		String version = WorkerManager.resolveDotNetVersion();
 		System.out.println("Dotnet version is: " + version);
 		assertThat(version).isNotEmpty();
+	}
+
+	@Test
+	public void testPriorityOrderWhenWorkerThreadsAreContended() throws Exception {
+		CountDownLatch runningTasksStarted = new CountDownLatch(2);
+		CountDownLatch releaseRunningTasks = new CountDownLatch(1);
+		for (int i = 0; i < 2; i++) {
+			workerManager.addExecution(i, () -> {
+				runningTasksStarted.countDown();
+				await(releaseRunningTasks);
+			}, ExecutionPriority.MEDIUM);
+		}
+		org.junit.Assert.assertTrue(runningTasksStarted.await(2, TimeUnit.SECONDS));
+
+		List<String> order = new CopyOnWriteArrayList<>();
+		CountDownLatch queuedTasksFinished = new CountDownLatch(3);
+		workerManager.addExecution(10, queuedTask("LOW", order, queuedTasksFinished), ExecutionPriority.LOW);
+		workerManager.addExecution(11, queuedTask("MEDIUM", order, queuedTasksFinished), ExecutionPriority.MEDIUM);
+		workerManager.addExecution(12, queuedTask("HIGH", order, queuedTasksFinished), ExecutionPriority.HIGH);
+
+		releaseRunningTasks.countDown();
+		org.junit.Assert.assertTrue(queuedTasksFinished.await(2, TimeUnit.SECONDS));
+		org.junit.Assert.assertEquals(java.util.Arrays.asList("HIGH", "MEDIUM", "LOW"), order);
+	}
+
+	private Runnable queuedTask(String name, List<String> order, CountDownLatch finished) {
+		return () -> {
+			order.add(name);
+			finished.countDown();
+		};
+	}
+
+	private void await(CountDownLatch latch) {
+		try {
+			latch.await();
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	@Test
@@ -243,7 +286,7 @@ public class WorkerManagerTest {
 		@Bean
 		WorkerConfigurationUtils workerConfigurationUtils() {
 			WorkerConfigurationUtils workerConfigurationUtils = mock(WorkerConfigurationUtils.class);
-			doReturn(mock(LinkedBlockingQueue.class)).when(workerConfigurationUtils).getBlockingQueue(anyInt(), anyInt());
+			doReturn(new LinkedBlockingQueue<>()).when(workerConfigurationUtils).getBlockingQueue(anyInt(), anyInt());
 			return workerConfigurationUtils;
 		}
 

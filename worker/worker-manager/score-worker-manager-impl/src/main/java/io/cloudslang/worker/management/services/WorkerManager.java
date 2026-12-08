@@ -19,6 +19,7 @@ package io.cloudslang.worker.management.services;
 import io.cloudslang.engine.node.entities.WorkerKeepAliveInfo;
 import io.cloudslang.engine.node.services.WorkerNodeService;
 import io.cloudslang.orchestrator.services.EngineVersionService;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import io.cloudslang.worker.management.WorkerConfigurationService;
 import io.cloudslang.worker.management.monitor.WorkerStateUpdateService;
 import io.cloudslang.worker.management.queue.WorkerQueueDetailsContainer;
@@ -39,6 +40,7 @@ import jakarta.annotation.Resource;
 import java.io.File;
 import java.io.FileFilter;
 import java.util.Collection;
+import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
@@ -46,8 +48,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static ch.lambdaj.Lambda.max;
 import static ch.lambdaj.Lambda.on;
@@ -62,6 +68,7 @@ public class WorkerManager implements ApplicationListener, EndExecutionCallback,
     private static final Logger logger = LogManager.getLogger(WorkerManager.class);
     private static final int KEEP_ALIVE_FAIL_LIMIT = 5;
     private static final String DOTNET_PATH = System.getenv("WINDIR") + "/Microsoft.NET/Framework";
+    private static final AtomicLong TASK_SEQUENCE = new AtomicLong();
 
     @Resource
     private String workerUuid;
@@ -131,7 +138,9 @@ public class WorkerManager implements ApplicationListener, EndExecutionCallback,
         logger.info("Initialize worker with UUID: " + workerUuid);
         System.setProperty("worker.uuid", workerUuid); //do not remove!!!
 
-        inBuffer = workerConfigurationUtils.getBlockingQueue(numberOfThreads, capacity);
+        BlockingQueue<Runnable> configuredQueue = workerConfigurationUtils.getBlockingQueue(numberOfThreads, capacity);
+        // Keep the configured queue bound, but replace FIFO ordering with priority plus enqueue order.
+        inBuffer = new BoundedPriorityBlockingQueue(configuredQueue.remainingCapacity());
 
         executorService = new ThreadPoolExecutor(numberOfThreads,
                 numberOfThreads,
@@ -144,11 +153,144 @@ public class WorkerManager implements ApplicationListener, EndExecutionCallback,
     }
 
     public void addExecution(long executionId, Runnable runnable) {
+        addExecution(executionId, runnable, ExecutionPriority.MEDIUM);
+    }
+
+    public void addExecution(long executionId, Runnable runnable, ExecutionPriority priority) {
         // Since we can offer to thread pool queue from SimpleExecutionRunnable run method
         // it is possible we will have step x + 1 of an execution plan that is in the map of running tasks,
         // but step x did not yet clean itself from the map
-        Future future = executorService.submit(runnable);
+        FutureTask<Void> future = new PriorityExecutionTask(runnable, priority);
+        executorService.execute(future);
         mapOfRunningTasks.merge(executionId, newQueue(future), this::addLists);
+    }
+
+    private static final class PriorityExecutionTask extends FutureTask<Void> implements Comparable<Runnable> {
+        private final long order;
+        private final long sequence = TASK_SEQUENCE.incrementAndGet();
+
+        private PriorityExecutionTask(Runnable runnable, ExecutionPriority priority) {
+            super(runnable, null);
+            ExecutionPriority effectivePriority = priority == null ? ExecutionPriority.MEDIUM : priority;
+            order = effectivePriority.getAgedOrder(System.currentTimeMillis());
+        }
+
+        @Override
+        public int compareTo(Runnable other) {
+            PriorityExecutionTask otherTask = (PriorityExecutionTask) other;
+            int orderComparison = Long.compare(order, otherTask.order);
+            return orderComparison != 0 ? orderComparison : Long.compare(sequence, otherTask.sequence);
+        }
+    }
+
+    private static final class BoundedPriorityBlockingQueue extends PriorityBlockingQueue<Runnable> {
+        private final Semaphore availableSlots;
+
+        private BoundedPriorityBlockingQueue(int capacity) {
+            super(11, (first, second) -> ((PriorityExecutionTask) first).compareTo(second));
+            availableSlots = new Semaphore(capacity);
+        }
+
+        @Override
+        public boolean offer(Runnable runnable) {
+            if (!availableSlots.tryAcquire()) {
+                return false;
+            }
+            boolean added = false;
+            try {
+                added = super.offer(runnable);
+                return added;
+            } finally {
+                if (!added) {
+                    availableSlots.release();
+                }
+            }
+        }
+
+        @Override
+        public void put(Runnable runnable) {
+            availableSlots.acquireUninterruptibly();
+            boolean added = false;
+            try {
+                added = super.offer(runnable);
+            } finally {
+                if (!added) {
+                    availableSlots.release();
+                }
+            }
+        }
+
+        @Override
+        public boolean offer(Runnable runnable, long timeout, TimeUnit unit) throws InterruptedException {
+            if (!availableSlots.tryAcquire(timeout, unit)) {
+                return false;
+            }
+            boolean added = false;
+            try {
+                added = super.offer(runnable);
+                return added;
+            } finally {
+                if (!added) {
+                    availableSlots.release();
+                }
+            }
+        }
+
+        @Override
+        public Runnable take() throws InterruptedException {
+            return releaseSlot(super.take());
+        }
+
+        @Override
+        public Runnable poll() {
+            return releaseSlot(super.poll());
+        }
+
+        @Override
+        public Runnable poll(long timeout, TimeUnit unit) throws InterruptedException {
+            return releaseSlot(super.poll(timeout, unit));
+        }
+
+        @Override
+        public boolean remove(Object runnable) {
+            boolean removed = super.remove(runnable);
+            if (removed) {
+                availableSlots.release();
+            }
+            return removed;
+        }
+
+        @Override
+        public int drainTo(Collection<? super Runnable> target) {
+            int drained = super.drainTo(target);
+            availableSlots.release(drained);
+            return drained;
+        }
+
+        @Override
+        public int drainTo(Collection<? super Runnable> target, int maxElements) {
+            int drained = super.drainTo(target, maxElements);
+            availableSlots.release(drained);
+            return drained;
+        }
+
+        @Override
+        public void clear() {
+            int drained = super.drainTo(new ArrayList<>());
+            availableSlots.release(drained);
+        }
+
+        @Override
+        public int remainingCapacity() {
+            return availableSlots.availablePermits();
+        }
+
+        private Runnable releaseSlot(Runnable runnable) {
+            if (runnable != null) {
+                availableSlots.release();
+            }
+            return runnable;
+        }
     }
 
     private Queue<Future> newQueue(Future future) {

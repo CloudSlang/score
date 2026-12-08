@@ -485,13 +485,15 @@ public class SimpleExecutionRunnable implements Runnable {
         if (groupName == null) {
             groupName = WorkerNode.DEFAULT_WORKER_GROUPS[0];
         }
-        return new ExecutionMessage(ExecutionMessage.EMPTY_EXEC_STATE_ID,
+        ExecutionMessage nextMessage = new ExecutionMessage(ExecutionMessage.EMPTY_EXEC_STATE_ID,
                 ExecutionMessage.EMPTY_WORKER,
                 groupName,
                 executionMessage.getMsgId(),
                 ExecStatus.PENDING,
                 converter.createPayload(nextStepExecution),
-                0).setWorkerKey(executionMessage.getWorkerKey());
+                0);
+        nextMessage.setPriority(executionMessage.getPriority());
+        return nextMessage.setWorkerKey(executionMessage.getWorkerKey());
     }
 
     // Creates InProgress execution message for the next step, base on current execution message - used for short cut!
@@ -504,14 +506,16 @@ public class SimpleExecutionRunnable implements Runnable {
 
         Long id = queueStateIdGeneratorService.generateStateId();
         // Stay in the same worker in the next step
-        return new ExecutionMessage(id,
+        ExecutionMessage nextMessage = new ExecutionMessage(id,
                 executionMessage.getWorkerId(),
                 groupName,
                 executionMessage.getMsgId(),
                 ExecStatus.IN_PROGRESS,
                 nextStepExecution,
                 converter.createPayload(nextStepExecution),
-                0).setWorkerKey(executionMessage.getWorkerKey());
+                0);
+        nextMessage.setPriority(executionMessage.getPriority());
+        return nextMessage.setWorkerKey(executionMessage.getWorkerKey());
     }
 
 

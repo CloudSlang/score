@@ -23,6 +23,7 @@ import io.cloudslang.engine.queue.entities.ExecStatus;
 import io.cloudslang.engine.queue.entities.ExecutionMessage;
 import io.cloudslang.engine.queue.entities.Payload;
 import io.cloudslang.engine.versioning.services.VersionService;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import io.cloudslang.orchestrator.services.ExecutionStateService;
 import junit.framework.Assert;
 import liquibase.integration.spring.SpringLiquibase;
@@ -44,6 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -233,6 +235,58 @@ public class ExecutionQueueRepositoryTest {
 
         Assert.assertNotNull(result);
         Assert.assertFalse(result.isEmpty());
+    }
+
+    @Test
+    public void testPollOrdersByPriorityAndRestoresPriorityFromQueue() {
+        List<ExecutionMessage> messages = new ArrayList<>();
+        ExecutionMessage low = QueueTestsUtils.generateMessage(101L, "group1", "low", 1);
+        ExecutionMessage medium = QueueTestsUtils.generateMessage(102L, "group1", "medium", 1);
+        ExecutionMessage high = QueueTestsUtils.generateMessage(103L, "group1", "high", 1);
+        for (ExecutionMessage message : Arrays.asList(low, medium, high)) {
+            message.setWorkerId("worker1");
+            message.setStatus(ExecStatus.IN_PROGRESS);
+        }
+        low.setPriority(ExecutionPriority.LOW);
+        high.setPriority(ExecutionPriority.HIGH);
+        messages.add(low);
+        messages.add(medium);
+        messages.add(high);
+
+        executionQueueRepository.insertExecutionQueue(messages, 1L);
+        executionQueueRepository.insertExecutionStates(messages);
+
+        List<ExecutionMessage> result = executionQueueRepository.poll("worker1", 10,
+                WORKER_POLLING_MEMORY, ExecStatus.IN_PROGRESS);
+
+        Assert.assertEquals(3, result.size());
+        Assert.assertEquals("high", result.get(0).getMsgId());
+        Assert.assertEquals(ExecutionPriority.HIGH, result.get(0).getPriority());
+        Assert.assertEquals("medium", result.get(1).getMsgId());
+        Assert.assertEquals(ExecutionPriority.MEDIUM, result.get(1).getPriority());
+        Assert.assertEquals("low", result.get(2).getMsgId());
+        Assert.assertEquals(ExecutionPriority.LOW, result.get(2).getPriority());
+    }
+
+    @Test
+    public void testPendingMessagesAreAssignedInPriorityOrder() {
+        List<ExecutionMessage> messages = new ArrayList<>();
+        ExecutionMessage low = QueueTestsUtils.generateMessage(201L, "group1", "low-pending", 1);
+        ExecutionMessage medium = QueueTestsUtils.generateMessage(202L, "group1", "medium-pending", 1);
+        ExecutionMessage high = QueueTestsUtils.generateMessage(203L, "group1", "high-pending", 1);
+        for (ExecutionMessage message : Arrays.asList(low, medium, high)) {
+            message.setStatus(ExecStatus.PENDING);
+        }
+        low.setPriority(ExecutionPriority.LOW);
+        high.setPriority(ExecutionPriority.HIGH);
+
+        executionQueueRepository.insertExecutionQueue(Arrays.asList(low, medium, high), 1L);
+        List<ExecutionMessage> pendingMessages = executionQueueRepository.findByStatuses(10, ExecStatus.PENDING);
+
+        Assert.assertEquals(203L, pendingMessages.get(0).getExecStateId());
+        Assert.assertEquals(ExecutionPriority.HIGH, pendingMessages.get(0).getPriority());
+        Assert.assertEquals(202L, pendingMessages.get(1).getExecStateId());
+        Assert.assertEquals(201L, pendingMessages.get(2).getExecStateId());
     }
 
     @Test

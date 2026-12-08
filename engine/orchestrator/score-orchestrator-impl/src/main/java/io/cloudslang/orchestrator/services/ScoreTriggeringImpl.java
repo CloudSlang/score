@@ -27,6 +27,7 @@ import io.cloudslang.engine.queue.entities.Payload;
 import io.cloudslang.engine.queue.services.QueueDispatcherService;
 import io.cloudslang.score.api.execution.ExecutionMetadataConsts;
 import io.cloudslang.score.facade.entities.Execution;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import io.cloudslang.score.facade.services.RunningExecutionPlanService;
 import io.cloudslang.score.lang.SystemContext;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -128,12 +129,15 @@ public class ScoreTriggeringImpl implements ScoreTriggering {
     private ExecutionMessage createExecutionMessage(Execution execution) {
         Payload payload = executionMessageConverter.createPayload(execution);
 
-        return new ExecutionMessage(ExecutionMessage.EMPTY_EXEC_STATE_ID,
+        ExecutionMessage message = new ExecutionMessage(ExecutionMessage.EMPTY_EXEC_STATE_ID,
                 ExecutionMessage.EMPTY_WORKER,
                 execution.getGroupName() != null ? execution.getGroupName() : WorkerNode.DEFAULT_WORKER_GROUPS[0],
                 String.valueOf(execution.getExecutionId()),
                 ExecStatus.PENDING, //start new flow also in PENDING
                 payload,
                 0);
+        message.setPriority(ExecutionPriority.fromRuntimeValue(
+                execution.getSystemContext().get(ExecutionPriority.SYSTEM_CONTEXT_KEY)));
+        return message;
     }
 }
