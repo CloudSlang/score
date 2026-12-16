@@ -261,7 +261,7 @@ public class InBuffer implements WorkerRecoveryListener, ApplicationListener, Ru
         SimpleExecutionRunnable simpleExecutionRunnable = simpleExecutionRunnableFactory.getObject();
         simpleExecutionRunnable.setExecutionMessage(msg);
         long executionId = parseLong(msg.getMsgId());
-        workerManager.addExecution(executionId, simpleExecutionRunnable);
+        workerManager.addExecution(executionId, simpleExecutionRunnable, msg.getPriority());
     }
 
     @Override

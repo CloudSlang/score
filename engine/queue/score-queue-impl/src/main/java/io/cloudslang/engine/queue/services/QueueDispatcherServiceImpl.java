@@ -19,7 +19,10 @@ package io.cloudslang.engine.queue.services;
 import io.cloudslang.engine.node.entities.WorkerNode;
 import io.cloudslang.engine.queue.entities.ExecStatus;
 import io.cloudslang.engine.queue.entities.ExecutionMessage;
+import io.cloudslang.engine.queue.entities.ExecutionMessageConverter;
 import io.cloudslang.engine.queue.entities.Payload;
+import io.cloudslang.score.facade.entities.Execution;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Validate;
 import org.apache.logging.log4j.LogManager;
@@ -41,6 +44,9 @@ public final class QueueDispatcherServiceImpl implements QueueDispatcherService 
 
 	@Autowired
 	private ExecutionQueueService execQueue;
+
+	@Autowired
+	private ExecutionMessageConverter executionMessageConverter;
 
 	@Transactional
 	@Override
@@ -105,6 +111,11 @@ public final class QueueDispatcherServiceImpl implements QueueDispatcherService 
 				status,
 				payload,
 				0);
+		if (payload != null) {
+			Execution execution = executionMessageConverter.extractExecution(payload);
+			message.setPriority(ExecutionPriority.fromRuntimeValue(
+					execution.getSystemContext().get(ExecutionPriority.SYSTEM_CONTEXT_KEY)));
+		}
 		dispatch(Arrays.asList(message));
 	}
 }

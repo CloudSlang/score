@@ -64,6 +64,14 @@
         <addUniqueConstraint constraintName="OO_EXECUTION_QUEUES_CONSTRAINT" columnNames="EXEC_STATE_ID, MSG_SEQ_ID" tableName="OO_EXECUTION_QUEUES"/>
 	</changeSet>
 
+    <changeSet id="Add PRIORITY column to OO_EXECUTION_QUEUES" author="engine">
+        <addColumn tableName="OO_EXECUTION_QUEUES">
+            <column name="PRIORITY" type="INT" defaultValueNumeric="2">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
 	<changeSet id="add index to OO_EXECUTION_QUEUES tables" author="engine">
 		<createIndex tableName="OO_EXECUTION_QUEUES" indexName="OO_Q_EXEC_STATE_1_IDX">
 			<column name="EXEC_STATE_ID"/>

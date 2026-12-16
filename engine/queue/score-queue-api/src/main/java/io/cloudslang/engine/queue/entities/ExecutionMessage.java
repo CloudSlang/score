@@ -21,6 +21,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.cloudslang.engine.node.entities.WorkerNode;
 import io.cloudslang.orchestrator.entities.Message;
 import io.cloudslang.score.facade.entities.Execution;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import org.apache.commons.lang3.builder.EqualsBuilder;
 
 import java.util.ArrayList;
@@ -61,6 +62,7 @@ public class ExecutionMessage implements Message, Cloneable {
     private boolean active;
     private String splitId;
     private int messageType;
+    private ExecutionPriority priority = ExecutionPriority.MEDIUM;
 
     public ExecutionMessage() {
         execStateId = EMPTY_EXEC_STATE_ID;
@@ -88,13 +90,13 @@ public class ExecutionMessage implements Message, Cloneable {
     }
 
     public ExecutionMessage(long execStateId,
-                            String workerId,
-                            String workerGroup,
-                            String msgId,
-                            ExecStatus status,
-                            Payload payload,
-                            int msgSeqId,
-                            Long createDate) {
+            String workerId,
+            String workerGroup,
+            String msgId,
+            ExecStatus status,
+            Payload payload,
+            int msgSeqId,
+            Long createDate) {
         this.execStateId = execStateId;
         this.workerId = workerId;
         this.workerGroup = workerGroup;
@@ -108,12 +110,12 @@ public class ExecutionMessage implements Message, Cloneable {
     }
 
     public ExecutionMessage(long execStateId,
-                            String workerId,
-                            String workerGroup,
-                            String msgId,
-                            ExecStatus status,
-                            Payload payload,
-                            int msgSeqId) {
+            String workerId,
+            String workerGroup,
+            String msgId,
+            ExecStatus status,
+            Payload payload,
+            int msgSeqId) {
         this.execStateId = execStateId;
         this.workerId = workerId;
         this.workerGroup = workerGroup;
@@ -126,13 +128,13 @@ public class ExecutionMessage implements Message, Cloneable {
     }
 
     public ExecutionMessage(long execStateId,
-                            String workerId,
-                            String workerGroup,
-                            String msgId,
-                            ExecStatus status,
-                            Execution executionObject,
-                            Payload payload,
-                            int msgSeqId) {
+            String workerId,
+            String workerGroup,
+            String msgId,
+            ExecStatus status,
+            Execution executionObject,
+            Payload payload,
+            int msgSeqId) {
         this.execStateId = execStateId;
         this.workerId = workerId;
         this.workerGroup = workerGroup;
@@ -294,6 +296,14 @@ public class ExecutionMessage implements Message, Cloneable {
         this.messageType = messageType;
     }
 
+    public ExecutionPriority getPriority() {
+        return priority == null ? ExecutionPriority.MEDIUM : priority;
+    }
+
+    public void setPriority(ExecutionPriority priority) {
+        this.priority = priority == null ? ExecutionPriority.MEDIUM : priority;
+    }
+
     @Override
     public List<Message> shrink(List<Message> messages) {
         if (messages.size() > 2) {
@@ -404,6 +414,7 @@ public class ExecutionMessage implements Message, Cloneable {
                 .append(this.workerId, that.workerId)
                 .append(this.createDate, that.createDate)
                 .append(this.active, that.active)
+                .append(this.getPriority(), that.getPriority())
                 .isEquals();
     }
 
@@ -418,7 +429,8 @@ public class ExecutionMessage implements Message, Cloneable {
                 msgSeqId,
                 execStateId,
                 createDate,
-                active
+                active,
+                getPriority()
         );
     }
 }

@@ -25,6 +25,7 @@ import io.cloudslang.engine.queue.entities.ExecutionStatesData;
 import io.cloudslang.engine.queue.entities.Payload;
 import io.cloudslang.engine.queue.entities.StartNewBranchPayload;
 import io.cloudslang.engine.queue.services.StatementAwareJdbcTemplateWrapper;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -74,6 +75,10 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
     private static final String MYSQL = "mysql";
     private static final String MSSQL = "Microsoft";
     private static final String H2 = "H2";
+    private static final String PRIORITY_ORDER = "(q.PRIORITY * " + ExecutionPriority.AGING_INTERVAL_MILLIS
+            + " + q.CREATE_TIME), q.CREATE_TIME, q.ID";
+    private static final String PRIORITY_ORDER_RESULT = "(PRIORITY * " + ExecutionPriority.AGING_INTERVAL_MILLIS
+            + " + CREATE_TIME), CREATE_TIME, ID";
 
     // Note : Do not join the below queries using a OR clause as it has proved to more expensive
     final private String SELECT_FINISHED_STEPS_IDS_1 = "SELECT DISTINCT EXEC_STATE_ID FROM OO_EXECUTION_QUEUES EQ WHERE EQ.STATUS IN (6,7,8)";
@@ -126,8 +131,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       EXEC_GROUP ,       " +
                     "       STATUS,       " +
                     "       MSG_SEQ_ID,   " +
-                    "      CREATE_TIME, " +
-                    "      MESSAGE_TYPE " +
+                    "      CREATE_TIME, MESSAGE_TYPE, PRIORITY " +
                     "  FROM  OO_EXECUTION_QUEUES q  " +
                     "  WHERE " +
                     "      (q.STATUS  = ? ) AND " +
@@ -137,7 +141,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "                        qq.MSG_SEQ_ID > q.MSG_SEQ_ID" +
                     "                 )" +
                     "      ) AND " +
-                    "      (q.MSG_VERSION < ?) ";
+                    "      (q.MSG_VERSION < ?) ORDER BY " + PRIORITY_ORDER;
 
 
     final private String QUERY_COUNT_MESSAGES_WITHOUT_ACK_FOR_WORKER_SQL =
@@ -178,8 +182,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       PAYLOAD,       " +
                     "       MSG_SEQ_ID ,      " +
                     "       MSG_ID," +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY " +
                     " FROM  OO_EXECUTION_QUEUES q,  " +
                     "      OO_EXECUTION_STATES s   " +
                     " WHERE  " +
@@ -190,7 +193,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     " (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "              FROM OO_EXECUTION_QUEUES qq " +
                     "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
-                    " ORDER BY q.CREATE_TIME  ";
+                    " ORDER BY " + PRIORITY_ORDER;
 
     final private String QUERY_WORKER_LEGACY_MEMORY_HANDLING_SQL_MSSQL =
             "SELECT EXEC_STATE_ID,      " +
@@ -200,8 +203,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       PAYLOAD,       " +
                     "       MSG_SEQ_ID ,      " +
                     "       MSG_ID," +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY " +
                     " FROM  OO_EXECUTION_QUEUES q,  " +
                     "      OO_EXECUTION_STATES s   " +
                     " WHERE  " +
@@ -212,7 +214,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     " (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "              FROM OO_EXECUTION_QUEUES qq " +
                     "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
-                    " ORDER BY q.CREATE_TIME  ";
+                    " ORDER BY " + PRIORITY_ORDER;
 
     final private String QUERY_WORKER_SQL =
             "SELECT EXEC_STATE_ID, " +
@@ -222,8 +224,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "    PAYLOAD, " +
                     "    MSG_SEQ_ID, " +
                     "    MSG_ID, " +
-                    "    CREATE_TIME, " +
-                    "    MESSAGE_TYPE " +
+                    "    CREATE_TIME, MESSAGE_TYPE, PRIORITY, ID " +
                     "FROM (" +
                     "   SELECT EXEC_STATE_ID, " +
                     "       ASSIGNED_WORKER, " +
@@ -232,9 +233,8 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       PAYLOAD, " +
                     "       MSG_SEQ_ID, " +
                     "       MSG_ID, " +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE, " +
-                    "       SUM(PAYLOAD_SIZE) OVER (ORDER BY q.CREATE_TIME ASC) AS total " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY, q.ID, " +
+                    "       SUM(PAYLOAD_SIZE) OVER (ORDER BY " + PRIORITY_ORDER + ") AS total " +
                     "   FROM OO_EXECUTION_QUEUES q, " +
                     "       OO_EXECUTION_STATES s " +
                     "   WHERE (q.ASSIGNED_WORKER = ?)  AND " +
@@ -245,9 +245,8 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "                 FROM  OO_EXECUTION_QUEUES qq " +
                     "                 WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
-                    "   ORDER BY q.CREATE_TIME" +
                     ") e " +
-                    "WHERE total < ? ";
+                    "WHERE total < ? ORDER BY " + PRIORITY_ORDER_RESULT;
 
     final private String QUERY_WORKER_SQL_MSSQL =
             "SELECT EXEC_STATE_ID, " +
@@ -257,8 +256,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "    PAYLOAD, " +
                     "    MSG_SEQ_ID, " +
                     "    MSG_ID, " +
-                    "    CREATE_TIME, " +
-                    "    MESSAGE_TYPE " +
+                    "    CREATE_TIME, MESSAGE_TYPE, PRIORITY, ID " +
                     "FROM (" +
                     "   SELECT EXEC_STATE_ID, " +
                     "       ASSIGNED_WORKER, " +
@@ -267,9 +265,8 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       PAYLOAD, " +
                     "       MSG_SEQ_ID, " +
                     "       MSG_ID, " +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE, " +
-                    "       SUM(PAYLOAD_SIZE) OVER (ORDER BY q.CREATE_TIME ASC) AS total " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY, q.ID, " +
+                    "       SUM(PAYLOAD_SIZE) OVER (ORDER BY " + PRIORITY_ORDER + ") AS total " +
                     "   FROM OO_EXECUTION_QUEUES q, " +
                     "       OO_EXECUTION_STATES s " +
                     "   WHERE (q.ASSIGNED_WORKER = ?)  AND " +
@@ -281,7 +278,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "                 FROM  OO_EXECUTION_QUEUES qq " +
                     "                 WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
                     ") e " +
-                    "WHERE total < ? ";
+                    "WHERE total < ? ORDER BY " + PRIORITY_ORDER_RESULT;
 
     final private String QUERY_WORKER_SQL_MYSQL =
             "SELECT EXEC_STATE_ID, " +
@@ -291,8 +288,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "    PAYLOAD, " +
                     "    MSG_SEQ_ID, " +
                     "    MSG_ID, " +
-                    "    CREATE_TIME, " +
-                    "    MESSAGE_TYPE " +
+                    "    CREATE_TIME, MESSAGE_TYPE, PRIORITY, ID " +
                     "FROM (" +
                     "   SELECT EXEC_STATE_ID, " +
                     "       ASSIGNED_WORKER, " +
@@ -301,8 +297,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       PAYLOAD, " +
                     "       MSG_SEQ_ID, " +
                     "       MSG_ID, " +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE, " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY, q.ID, " +
                     "       (@csum:=@csum + PAYLOAD_SIZE) AS total " +
                     "   FROM OO_EXECUTION_QUEUES q, " +
                     "       OO_EXECUTION_STATES s JOIN(SELECT @csum:=0) c " +
@@ -314,19 +309,19 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "       (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "                 FROM  OO_EXECUTION_QUEUES qq " +
                     "                 WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
-                    "   ORDER BY q.CREATE_TIME " +
+                    "   ORDER BY " + PRIORITY_ORDER + " " +
                     ") e " +
-                    "WHERE total < ? ";
+                    "WHERE total < ? ORDER BY " + PRIORITY_ORDER_RESULT;
 
     final private String QUERY_WORKER_RECOVERY_SQL =
             "SELECT         EXEC_STATE_ID,      " +
                     "       ASSIGNED_WORKER,      " +
                     "       EXEC_GROUP,       " +
                     "       STATUS,       " +
+                    "       PAYLOAD,       " +
                     "       MSG_SEQ_ID,      " +
                     "       MSG_ID," +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY " +
                     " FROM  OO_EXECUTION_QUEUES q,  " +
                     "       OO_EXECUTION_STATES s1   " +
                     " WHERE  " +
@@ -335,17 +330,18 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     " q.EXEC_STATE_ID = s1.ID AND" +
                     " (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "              FROM OO_EXECUTION_QUEUES qq " +
-                    "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) ";
+                    "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
+                    " ORDER BY " + PRIORITY_ORDER;
 
     final private String QUERY_WORKER_RECOVERY_SQL_MSSQL =
             "SELECT         EXEC_STATE_ID,      " +
                     "       ASSIGNED_WORKER,      " +
                     "       EXEC_GROUP,       " +
                     "       STATUS,       " +
+                    "       PAYLOAD,       " +
                     "       MSG_SEQ_ID,      " +
                     "       MSG_ID," +
-                    "       q.CREATE_TIME, " +
-                    "       q.MESSAGE_TYPE " +
+                    "       q.CREATE_TIME, q.MESSAGE_TYPE, q.PRIORITY " +
                     " FROM  OO_EXECUTION_QUEUES q,  " +
                     "       OO_EXECUTION_STATES s1   " +
                     " WHERE  " +
@@ -354,7 +350,8 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     " q.EXEC_STATE_ID = s1.ID AND" +
                     " (NOT EXISTS (SELECT qq.MSG_SEQ_ID " +
                     "              FROM OO_EXECUTION_QUEUES qq " +
-                    "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) ";
+                    "              WHERE (qq.EXEC_STATE_ID = q.EXEC_STATE_ID) AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID)) " +
+                    " ORDER BY " + PRIORITY_ORDER;
 
     final private String QUERY_MESSAGES_BY_STATUSES =
             "SELECT EXEC_STATE_ID, " +
@@ -362,8 +359,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "  EXEC_GROUP , " +
                     "  STATUS, " +
                     "  MSG_SEQ_ID, " +
-                    "  CREATE_TIME, " +
-                    "  MESSAGE_TYPE " +
+                    "  CREATE_TIME, MESSAGE_TYPE, PRIORITY " +
                     "FROM  OO_EXECUTION_QUEUES q  " +
                     "WHERE STATUS IN (:status) AND " +
                     "  NOT EXISTS (" +
@@ -372,7 +368,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     "     WHERE" +
                     "         qq.EXEC_STATE_ID = q.EXEC_STATE_ID" +
                     "         AND qq.MSG_SEQ_ID > q.MSG_SEQ_ID" +
-                    "  )";
+                    "  ) ORDER BY " + PRIORITY_ORDER;
     final private String BUSY_WORKERS_SQL =
             "SELECT ASSIGNED_WORKER      " +
                     " FROM  OO_EXECUTION_QUEUES q  " +
@@ -384,14 +380,14 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
 
     final private String INSERT_EXEC_STATE = "INSERT INTO OO_EXECUTION_STATES  (ID, MSG_ID,  PAYLOAD, PAYLOAD_SIZE, CREATE_TIME, ACTIVE) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)";
 
-    final private String INSERT_QUEUE = "INSERT INTO OO_EXECUTION_QUEUES (ID, EXEC_STATE_ID, ASSIGNED_WORKER, EXEC_GROUP, STATUS, MSG_SEQ_ID, CREATE_TIME, MSG_VERSION, MESSAGE_TYPE) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    final private String INSERT_QUEUE = "INSERT INTO OO_EXECUTION_QUEUES (ID, EXEC_STATE_ID, ASSIGNED_WORKER, EXEC_GROUP, STATUS, MSG_SEQ_ID, CREATE_TIME, MSG_VERSION, MESSAGE_TYPE, PRIORITY) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     final private String INSERT_EXECUTION_STATE_MAPPING = "INSERT INTO OO_EXECS_STATES_EXECS_MAPPINGS (ID, EXEC_STATE_ID, EXEC_ID, SPLIT_ID) VALUES (?, ?, ?, ?)";
 
     private static final String QUERY_PAYLOAD_BY_EXECUTION_IDS = "SELECT ID, PAYLOAD FROM OO_EXECUTION_STATES WHERE ID IN (:IDS)";
 
     private static final String FIND_OLD_STATES =
-            "SELECT q.EXEC_STATE_ID, CREATE_TIME, MSG_SEQ_ID, ASSIGNED_WORKER, EXEC_GROUP, STATUS, q.MESSAGE_TYPE " +
+            "SELECT q.EXEC_STATE_ID, CREATE_TIME, MSG_SEQ_ID, ASSIGNED_WORKER, EXEC_GROUP, STATUS, q.MESSAGE_TYPE, q.PRIORITY " +
                     "FROM OO_EXECUTION_QUEUES q, " +
                     "  (SELECT EXEC_STATE_ID FROM OO_EXECUTION_QUEUES qt WHERE (CREATE_TIME < ?) AND " +
                     "     (STATUS = " + ExecStatus.ASSIGNED.getNumber() + ") AND " +
@@ -561,6 +557,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                 ps.setLong(7, Calendar.getInstance().getTimeInMillis());
                 ps.setLong(8, version);
                 ps.setInt(9, msg.getMessageType());
+                ps.setInt(10, msg.getPriority().getRank());
             }
 
             @Override
@@ -655,7 +652,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                 values[i++] = status.getNumber();
             }
 
-            return doSelectWithTemplate(pollForRecoveryJdbcTemplate, sqlStatPrvTable, new PollRecoveryExecutionMessageRowMapper(),
+            return doSelectWithTemplate(pollForRecoveryJdbcTemplate, sqlStatPrvTable, new ExecutionMessageRowMapper(),
                     values);
         } finally {
             pollForRecoveryJdbcTemplate.clearStatementBatchSize();
@@ -709,7 +706,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                 try {
                     byte[] payload = isH2Database ? toByteArray(rs.getBinaryStream("PAYLOAD")) :
                             rs.getBytes("PAYLOAD");
-                    ExecutionMessage msg = new ExecutionMessage(
+                    ExecutionMessage message = new ExecutionMessage(
                             rs.getLong("EXEC_STATE_ID"),
                             rs.getString("ASSIGNED_WORKER"),
                             rs.getString("EXEC_GROUP"),
@@ -718,8 +715,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                             new Payload(payload),
                             rs.getInt("MSG_SEQ_ID"),
                             rs.getLong("CREATE_TIME"));
-                    msg.setMessageType(rs.getInt("MESSAGE_TYPE"));
-                    return msg;
+                    return restoreQueueMetadata(message, rs);
                 } catch (IOException e) {
                     throw new RuntimeException("Failed to poll messages: " + e.getMessage());
                 }
@@ -1090,8 +1086,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                             null,
                             rs.getInt("MSG_SEQ_ID"),
                             rs.getLong("CREATE_TIME"));
-                    msg.setMessageType(rs.getInt("MESSAGE_TYPE"));
-                    return msg;
+                    return restoreQueueMetadata(msg, rs);
                 }
         );
     }
@@ -1125,20 +1120,19 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
     }
 
 
-    private class PollRecoveryExecutionMessageRowMapper implements RowMapper<ExecutionMessage> {
+    private class ExecutionMessageRowMapper implements RowMapper<ExecutionMessage> {
 
         @Override
         public ExecutionMessage mapRow(ResultSet rs, int rowNum) throws SQLException {
-            ExecutionMessage msg = new ExecutionMessage(rs.getLong("EXEC_STATE_ID"),
+            ExecutionMessage message = new ExecutionMessage(rs.getLong("EXEC_STATE_ID"),
                     rs.getString("ASSIGNED_WORKER"),
                     rs.getString("EXEC_GROUP"),
                     rs.getString("MSG_ID"),
                     ExecStatus.find(rs.getInt("STATUS")),
-                    null,
+                    new Payload(rs.getBytes("PAYLOAD")),
                     rs.getInt("MSG_SEQ_ID"),
                     rs.getLong("CREATE_TIME"));
-            msg.setMessageType(rs.getInt("MESSAGE_TYPE"));
-            return msg;
+            return restoreQueueMetadata(message, rs);
         }
     }
 
@@ -1146,7 +1140,7 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
 
         @Override
         public ExecutionMessage mapRow(ResultSet rs, int rowNum) throws SQLException {
-            ExecutionMessage msg = new ExecutionMessage(rs.getLong("EXEC_STATE_ID"),
+            ExecutionMessage message = new ExecutionMessage(rs.getLong("EXEC_STATE_ID"),
                     rs.getString("ASSIGNED_WORKER"),
                     rs.getString("EXEC_GROUP"),
                     "-1",
@@ -1154,9 +1148,14 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
                     null,
                     rs.getInt("MSG_SEQ_ID"),
                     rs.getLong("CREATE_TIME"));
-            msg.setMessageType(rs.getInt("MESSAGE_TYPE"));
-            return msg;
+            return restoreQueueMetadata(message, rs);
         }
+    }
+
+    private ExecutionMessage restoreQueueMetadata(ExecutionMessage message, ResultSet rs) throws SQLException {
+        message.setMessageType(rs.getInt("MESSAGE_TYPE"));
+        message.setPriority(ExecutionPriority.fromRank(rs.getInt("PRIORITY")));
+        return message;
     }
 
     private class LatestExecutionStatesIdsRowMapper implements RowMapper<ExecutionStatesData> {

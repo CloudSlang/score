@@ -18,13 +18,19 @@ package io.cloudslang.engine.queue.services;
 
 import io.cloudslang.engine.queue.entities.ExecStatus;
 import io.cloudslang.engine.queue.entities.ExecutionMessage;
+import io.cloudslang.engine.queue.entities.ExecutionMessageConverter;
+import io.cloudslang.score.facade.entities.Execution;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import junit.framework.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Captor;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockitoAnnotations;
+import org.mockito.Spy;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
@@ -56,6 +62,12 @@ public class QueueDispatcherServiceTest {
     @Mock
     private BusyWorkersService busyWorkersService;
 
+    @Spy
+    private ExecutionMessageConverter executionMessageConverter = new ExecutionMessageConverter();
+
+    @Captor
+    private ArgumentCaptor<List<ExecutionMessage>> messagesCaptor;
+
     @InjectMocks
     private QueueDispatcherService queueDispatcherService = new QueueDispatcherServiceImpl();
 
@@ -85,6 +97,28 @@ public class QueueDispatcherServiceTest {
 
         queueDispatcherService.dispatch(msg);
         verify(executionQueueService, times(1)).enqueue(anyList());
+    }
+
+    @Test
+    public void testDispatchPreservesPriorityFromExecutionPayload() {
+        Execution execution = new Execution();
+        execution.getSystemContext().put(ExecutionPriority.SYSTEM_CONTEXT_KEY, "HIGH");
+        queueDispatcherService.dispatch("id", "group", ExecStatus.PENDING,
+                executionMessageConverter.createPayload(execution));
+        execution.getSystemContext().put(ExecutionPriority.SYSTEM_CONTEXT_KEY, "LOW");
+        queueDispatcherService.dispatch("id", "group", ExecStatus.PENDING,
+                executionMessageConverter.createPayload(execution));
+        execution.getSystemContext().remove(ExecutionPriority.SYSTEM_CONTEXT_KEY);
+        queueDispatcherService.dispatch("id", "group", ExecStatus.PENDING,
+                executionMessageConverter.createPayload(execution));
+        queueDispatcherService.dispatch("id", "group", ExecStatus.PENDING, null);
+
+        verify(executionQueueService, times(4)).enqueue(messagesCaptor.capture());
+        List<List<ExecutionMessage>> messages = messagesCaptor.getAllValues();
+        Assert.assertEquals(ExecutionPriority.HIGH, messages.get(0).get(0).getPriority());
+        Assert.assertEquals(ExecutionPriority.LOW, messages.get(1).get(0).getPriority());
+        Assert.assertEquals(ExecutionPriority.MEDIUM, messages.get(2).get(0).getPriority());
+        Assert.assertEquals(ExecutionPriority.MEDIUM, messages.get(3).get(0).getPriority());
     }
 
     @Test

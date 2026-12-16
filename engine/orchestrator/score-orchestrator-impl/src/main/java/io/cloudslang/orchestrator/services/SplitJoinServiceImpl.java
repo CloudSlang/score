@@ -35,6 +35,7 @@ import io.cloudslang.score.events.EventConstants;
 import io.cloudslang.score.events.FastEventBus;
 import io.cloudslang.score.events.ScoreEvent;
 import io.cloudslang.score.facade.entities.Execution;
+import io.cloudslang.score.facade.execution.ExecutionPriority;
 import io.cloudslang.score.facade.execution.ExecutionStatus;
 import io.cloudslang.score.facade.execution.ExecutionSummary;
 import org.apache.commons.lang3.StringUtils;
@@ -120,8 +121,11 @@ public final class SplitJoinServiceImpl implements SplitJoinService {
     private final Converter<Execution, ExecutionMessage> executionToStartExecutionMessage = new Converter<Execution, ExecutionMessage>() {
         @Override
         public ExecutionMessage convert(Execution execution) {
-            return new ExecutionMessage(execution.getExecutionId().toString(),
+            ExecutionMessage message = new ExecutionMessage(execution.getExecutionId().toString(),
                     converter.createPayload(execution));
+            message.setPriority(ExecutionPriority.fromRuntimeValue(
+                    execution.getSystemContext().get(ExecutionPriority.SYSTEM_CONTEXT_KEY)));
+            return message;
         }
     };
 
@@ -193,6 +197,8 @@ public final class SplitJoinServiceImpl implements SplitJoinService {
         setWorkerGroupOnCSParallelLoopBranches(execution, executionMessage);
         executionMessage.setActive(active);
         executionMessage.setSplitId(splitId);
+        executionMessage.setPriority(ExecutionPriority.fromRuntimeValue(
+                execution.getSystemContext().get(ExecutionPriority.SYSTEM_CONTEXT_KEY)));
 
         return executionMessage;
     }

@@ -117,6 +117,14 @@ http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbch
 
     </changeSet>
 
+    <changeSet id="Add PRIORITY column to OO_EXECUTION_QUEUES" author="engine">
+        <addColumn tableName="OO_EXECUTION_QUEUES">
+            <column name="PRIORITY" type="INT" defaultValueNumeric="2">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
     <!--Create new tables for the Split mechanism in orchestrator-->
     <changeSet id="Create OO_SUSPENDED_EXECUTIONS" author="engine">
         <createTable tableName="OO_SUSPENDED_EXECUTIONS">
