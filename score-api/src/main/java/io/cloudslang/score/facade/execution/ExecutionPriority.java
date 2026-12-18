@@ -22,8 +22,6 @@ public enum ExecutionPriority {
     LOW(3);
 
     public static final String SYSTEM_CONTEXT_KEY = "OO_EXECUTION_PRIORITY";
-    public static final long AGING_INTERVAL_MILLIS = 5 * 60 * 1000L;
-
     private final int rank;
 
     ExecutionPriority(int rank) {
@@ -32,11 +30,6 @@ public enum ExecutionPriority {
 
     public int getRank() {
         return rank;
-    }
-
-    public long getAgedOrder(long enqueueTimeMillis) {
-        // Adding enqueue time lets old lower-priority work outrank newly queued high-priority work.
-        return (long) rank * AGING_INTERVAL_MILLIS + enqueueTimeMillis;
     }
 
     public static ExecutionPriority fromRank(int rank) {

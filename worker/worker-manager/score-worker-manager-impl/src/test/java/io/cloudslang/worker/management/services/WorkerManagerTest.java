@@ -158,6 +158,49 @@ public class WorkerManagerTest {
 		};
 	}
 
+	@Test
+	public void testLaterHighJoinsBehindWaitingHighAndAheadOfMediumAndLow() throws Exception {
+		CountDownLatch blockersStarted = new CountDownLatch(2);
+		CountDownLatch releaseFirstBlocker = new CountDownLatch(1);
+		CountDownLatch releaseSecondBlocker = new CountDownLatch(1);
+		CountDownLatch firstHighStarted = new CountDownLatch(1);
+		CountDownLatch releaseFirstHigh = new CountDownLatch(1);
+		List<String> order = new CopyOnWriteArrayList<>();
+		CountDownLatch finished = new CountDownLatch(7);
+		for (int i = 0; i < 2; i++) {
+			CountDownLatch release = i == 0 ? releaseFirstBlocker : releaseSecondBlocker;
+			workerManager.addExecution(i, () -> {
+				blockersStarted.countDown();
+				await(release);
+			}, ExecutionPriority.MEDIUM);
+		}
+		try {
+			org.junit.Assert.assertTrue(blockersStarted.await(2, TimeUnit.SECONDS));
+			workerManager.addExecution(10, queuedTask("MEDIUM-1", order, finished), ExecutionPriority.MEDIUM);
+			workerManager.addExecution(11, queuedTask("MEDIUM-2", order, finished), ExecutionPriority.MEDIUM);
+			workerManager.addExecution(12, queuedTask("MEDIUM-3", order, finished), ExecutionPriority.MEDIUM);
+			workerManager.addExecution(13, queuedTask("LOW", order, finished), ExecutionPriority.LOW);
+			workerManager.addExecution(14, () -> {
+				order.add("HIGH-1");
+				firstHighStarted.countDown();
+				await(releaseFirstHigh);
+				finished.countDown();
+			}, ExecutionPriority.HIGH);
+			workerManager.addExecution(15, queuedTask("HIGH-2", order, finished), ExecutionPriority.HIGH);
+			releaseFirstBlocker.countDown();
+			org.junit.Assert.assertTrue(firstHighStarted.await(2, TimeUnit.SECONDS));
+			workerManager.addExecution(16, queuedTask("HIGH-3", order, finished), ExecutionPriority.HIGH);
+			releaseFirstHigh.countDown();
+			org.junit.Assert.assertTrue(finished.await(2, TimeUnit.SECONDS));
+			org.junit.Assert.assertEquals(java.util.Arrays.asList("HIGH-1", "HIGH-2", "HIGH-3",
+					"MEDIUM-1", "MEDIUM-2", "MEDIUM-3", "LOW"), order);
+		} finally {
+			releaseFirstBlocker.countDown();
+			releaseSecondBlocker.countDown();
+			releaseFirstHigh.countDown();
+		}
+	}
+
 	private void await(CountDownLatch latch) {
 		try {
 			latch.await();

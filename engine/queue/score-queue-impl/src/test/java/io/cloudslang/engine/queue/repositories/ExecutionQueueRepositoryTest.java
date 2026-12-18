@@ -36,6 +36,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.Rollback;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
@@ -71,6 +72,9 @@ public class ExecutionQueueRepositoryTest {
 
     @Autowired
     private ExecutionStateService executionStateService;
+
+    @Autowired
+    private DataSource dataSource;
 
     @Test
     public void testInsert(){
@@ -289,6 +293,44 @@ public class ExecutionQueueRepositoryTest {
         Assert.assertEquals(ExecutionPriority.HIGH, pendingMessages.get(0).getPriority());
         Assert.assertEquals(202L, pendingMessages.get(1).getExecStateId());
         Assert.assertEquals(201L, pendingMessages.get(2).getExecStateId());
+    }
+
+    @Test
+    public void testStrictPriorityAndFifoForOldPendingAndPolledMessages() {
+        ExecutionMessage oldMedium = QueueTestsUtils.generateMessage(301L, "group1", "old-medium", 1);
+        ExecutionMessage newMedium = QueueTestsUtils.generateMessage(302L, "group1", "new-medium", 1);
+        ExecutionMessage firstHigh = QueueTestsUtils.generateMessage(303L, "group1", "first-high", 1);
+        ExecutionMessage secondHigh = QueueTestsUtils.generateMessage(304L, "group1", "second-high", 1);
+        ExecutionMessage low = QueueTestsUtils.generateMessage(305L, "group1", "low", 1);
+        List<ExecutionMessage> messages = Arrays.asList(oldMedium, newMedium, firstHigh, secondHigh, low);
+        for (ExecutionMessage message : messages) {
+            message.setWorkerId("worker1");
+            message.setStatus(ExecStatus.PENDING);
+        }
+        firstHigh.setPriority(ExecutionPriority.HIGH);
+        secondHigh.setPriority(ExecutionPriority.HIGH);
+        low.setPriority(ExecutionPriority.LOW);
+        executionQueueRepository.insertExecutionQueue(messages, 1L);
+        executionQueueRepository.insertExecutionStates(messages);
+
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        long now = System.currentTimeMillis();
+        jdbc.update("UPDATE OO_EXECUTION_QUEUES SET CREATE_TIME = ? WHERE EXEC_STATE_ID = ?", now - 20 * 60_000L, 301L);
+        jdbc.update("UPDATE OO_EXECUTION_QUEUES SET CREATE_TIME = ? WHERE EXEC_STATE_ID = ?", now - 10 * 60_000L, 302L);
+        jdbc.update("UPDATE OO_EXECUTION_QUEUES SET CREATE_TIME = ? WHERE EXEC_STATE_ID = ?", now - 2_000L, 303L);
+        jdbc.update("UPDATE OO_EXECUTION_QUEUES SET CREATE_TIME = ? WHERE EXEC_STATE_ID = ?", now - 1_000L, 304L);
+        jdbc.update("UPDATE OO_EXECUTION_QUEUES SET CREATE_TIME = ? WHERE EXEC_STATE_ID = ?", now - 30 * 60_000L, 305L);
+
+        List<ExecutionMessage> pending = executionQueueRepository.findByStatuses(10, ExecStatus.PENDING);
+        List<ExecutionMessage> polled = executionQueueRepository.poll("worker1", 10,
+                WORKER_POLLING_MEMORY, ExecStatus.PENDING);
+        long[] expected = {303L, 304L, 301L, 302L, 305L};
+        Assert.assertEquals(expected.length, pending.size());
+        Assert.assertEquals(expected.length, polled.size());
+        for (int i = 0; i < expected.length; i++) {
+            Assert.assertEquals(expected[i], pending.get(i).getExecStateId());
+            Assert.assertEquals(expected[i], polled.get(i).getExecStateId());
+        }
     }
 
     @Test

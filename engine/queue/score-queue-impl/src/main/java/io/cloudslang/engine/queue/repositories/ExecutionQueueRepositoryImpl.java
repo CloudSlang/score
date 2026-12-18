@@ -75,10 +75,8 @@ public class ExecutionQueueRepositoryImpl implements ExecutionQueueRepository {
     private static final String MYSQL = "mysql";
     private static final String MSSQL = "Microsoft";
     private static final String H2 = "H2";
-    private static final String PRIORITY_ORDER = "(q.PRIORITY * " + ExecutionPriority.AGING_INTERVAL_MILLIS
-            + " + q.CREATE_TIME), q.CREATE_TIME, q.ID";
-    private static final String PRIORITY_ORDER_RESULT = "(PRIORITY * " + ExecutionPriority.AGING_INTERVAL_MILLIS
-            + " + CREATE_TIME), CREATE_TIME, ID";
+    private static final String PRIORITY_ORDER = "q.PRIORITY, q.CREATE_TIME, q.ID";
+    private static final String PRIORITY_ORDER_RESULT = "PRIORITY, CREATE_TIME, ID";
 
     // Note : Do not join the below queries using a OR clause as it has proved to more expensive
     final private String SELECT_FINISHED_STEPS_IDS_1 = "SELECT DISTINCT EXEC_STATE_ID FROM OO_EXECUTION_QUEUES EQ WHERE EQ.STATUS IN (6,7,8)";

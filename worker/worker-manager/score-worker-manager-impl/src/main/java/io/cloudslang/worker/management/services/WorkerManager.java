@@ -166,19 +166,19 @@ public class WorkerManager implements ApplicationListener, EndExecutionCallback,
     }
 
     private static final class PriorityExecutionTask extends FutureTask<Void> implements Comparable<Runnable> {
-        private final long order;
+        private final int priorityRank;
         private final long sequence = TASK_SEQUENCE.incrementAndGet();
 
         private PriorityExecutionTask(Runnable runnable, ExecutionPriority priority) {
             super(runnable, null);
             ExecutionPriority effectivePriority = priority == null ? ExecutionPriority.MEDIUM : priority;
-            order = effectivePriority.getAgedOrder(System.currentTimeMillis());
+            priorityRank = effectivePriority.getRank();
         }
 
         @Override
         public int compareTo(Runnable other) {
             PriorityExecutionTask otherTask = (PriorityExecutionTask) other;
-            int orderComparison = Long.compare(order, otherTask.order);
+            int orderComparison = Integer.compare(priorityRank, otherTask.priorityRank);
             return orderComparison != 0 ? orderComparison : Long.compare(sequence, otherTask.sequence);
         }
     }
